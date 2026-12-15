@@ -1,4 +1,4 @@
-"""Local-only Binance Futures observer; no credentials, orders, or remote control."""
+"""Local-only Binance Futures observer; no Binance credentials, orders, or remote system control."""
 import argparse
 import json
 import logging
@@ -16,8 +16,9 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from market_snapshot import PAIRS, fetch, clean_error, milli_now
-from signal_review import STEPS
+from signal_review import STEPS, MODES
 from telegram_alerts import Alerts, load_config, TelegramError
+from telegram_menu import Menu, read_controls, defaults
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAMES = STEPS
@@ -92,9 +93,11 @@ def initial(symbols):
         'completedAt':None,'intervalSeconds':INTERVAL,'status':'starting','pairs':[],
         'errors':[],'events':[],'symbols':list(symbols)}
 
-def collect(symbols, previous, request=api, clock=milli_now, signals=False):
+def collect(symbols, previous, request=api, clock=milli_now, signals=False, mode="short"):
     state=initial(symbols);state['checkedAt']=clock()
     state['intervalSeconds']=TELEGRAM_INTERVAL if signals else INTERVAL
+    signal_frames=('1m',*SIGNAL_FRAMES) if mode=='scalp' else SIGNAL_FRAMES
+    btc_frame=MODES[mode][1]
     history=previous.get('events',[]) if isinstance(previous,dict) else []
     state['events']=list(history)[:100]
     keys={e['key'] for e in state['events'] if isinstance(e,dict) and 'key' in e}
@@ -102,7 +105,7 @@ def collect(symbols, previous, request=api, clock=milli_now, signals=False):
     for symbol in symbols:
         if blocked: break
         pair={'symbol':symbol,'ticker':None,'frames':{}}
-        for frame in (('ticker',*SIGNAL_FRAMES,'funding') if signals else ('ticker',*BASE_FRAMES)):
+        for frame in (('ticker',*signal_frames,'funding') if signals else ('ticker',*BASE_FRAMES)):
             try:
                 if frame=='ticker':
                     value=request('/fapi/v1/ticker/24hr',{'symbol':symbol})
@@ -131,12 +134,12 @@ def collect(symbols, previous, request=api, clock=milli_now, signals=False):
                  'changePct':hourly['changePct'],'direction':hourly['direction']})
                 keys.add(key)
     if signals and not blocked and any(s!='BTCUSDT' for s in symbols):
-        state['btcContext']=next((p['frames'].get('15m') for p in state['pairs'] if p['symbol']=='BTCUSDT'),None)
+        state['btcContext']=next((p['frames'].get(btc_frame) for p in state['pairs'] if p['symbol']=='BTCUSDT'),None)
         if 'BTCUSDT' not in symbols:
             try:
-                state['btcContext']=analyze(request('/fapi/v1/klines',{'symbol':'BTCUSDT','interval':'15m','limit':180}),'15m',clock())
+                state['btcContext']=analyze(request('/fapi/v1/klines',{'symbol':'BTCUSDT','interval':btc_frame,'limit':180}),btc_frame,clock())
             except Exception as exc:
-                state['errors'].append({'symbol':'BTCUSDT','frame':'15m','error':clean_error(exc)})
+                state['errors'].append({'symbol':'BTCUSDT','frame':btc_frame,'error':clean_error(exc)})
                 if isinstance(exc,HTTPError) and exc.code in (403,451,418,429):
                     blocked=exc.code
                     try: delay=int(exc.headers.get('Retry-After','0')) if exc.headers else 0
@@ -176,6 +179,8 @@ class Monitor:
         self.state=initial(symbols);self.state['events']=load_events(path)
         self.telegram_path=path.parent/'telegram-settings.json'
         self.alerts=Alerts(path.parent/'telegram-delivery.json')
+        self.controls_path=path.parent/'telegram-controls.json'
+        self.menu=Menu(self.controls_path,self.telegram_path,lambda:json.loads(self.get()))
         self.stop=threading.Event();self.failed=threading.Event()
     def get(self):
         with self.lock: return json.dumps(self.state,ensure_ascii=False,allow_nan=False).encode()
@@ -183,9 +188,17 @@ class Monitor:
         config=None;config_error=False
         try:config=load_config(self.telegram_path)
         except (OSError,ValueError,TypeError,KeyError,AttributeError):config_error=True
-        state,delay=collect(config['symbols'] if config else self.symbols,self.state,signals=bool(config))
+        control=defaults(config['profile'] if config else '')
+        if config:
+            try:control=read_controls(self.controls_path,config['profile'])
+            except (ValueError,OSError,TypeError,AttributeError,KeyError):control['paused']=True;config_error=True
+        state,delay=collect(config['symbols'] if config else self.symbols,self.state,signals=bool(config),mode=control['mode'])
         try:
-            state['telegram']=self.alerts.process(state,config,milli_now)
+            if config:
+                newest=read_controls(self.controls_path,config['profile'])
+                if newest['mode']!=control['mode']:control['paused']=True
+                else:control['paused']=newest['paused']
+            state['telegram']=self.alerts.process(state,config,milli_now,mode=control['mode'],paused=control['paused'])
         except (OSError,ValueError,TypeError,KeyError,TelegramError):
             # Never log Telegram URLs, credentials or a raw API response.
             state['telegram']={'status':'error','error':'Telegram notification unavailable'}
@@ -274,6 +287,7 @@ def main():
         return 1
     server.daemon_threads=True
     thread=threading.Thread(target=monitor.run,daemon=True);thread.start()
+    menu_thread=threading.Thread(target=monitor.menu.run,daemon=True);menu_thread.start()
     url='http://127.0.0.1:'+str(args.port)+'/'
     LOG.info('Local observer started on loopback port %d',args.port)
     if sys.stdout is not None:print('ALLRISE: '+url+' | Ctrl+C to stop',flush=True)
@@ -294,6 +308,6 @@ def main():
         LOG.exception('Local server failure')
         return 1
     finally:
-        monitor.stop.set();server.server_close()
+        monitor.stop.set();monitor.menu.stop.set();server.server_close()
         LOG.info('Local observer stopped')
 if __name__=='__main__':raise SystemExit(main())

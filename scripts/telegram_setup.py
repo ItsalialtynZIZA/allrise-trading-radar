@@ -50,7 +50,8 @@ def pair(token,clock=time.time,request=call):
     raise ValueError('Время подключения истекло. Запусти настройку заново.')
 
 def test(config):
-    call(config['token'],'sendMessage',{'chat_id':config['chat'],'text':'✅ ALLRISE: тест Telegram-уведомлений. Монеты: '+', '.join(config['symbols'])+'. Реальные сценарии появятся только при выполнении всех фильтров.'})
+    from telegram_menu import KEYBOARD
+    call(config['token'],'sendMessage',{'chat_id':config['chat'],'text':'✅ ALLRISE: тест Telegram-уведомлений. Монеты: '+', '.join(config['symbols'])+'. Реальные сценарии появятся только при выполнении всех фильтров.','reply_markup':KEYBOARD})
 
 def main():
     if not sys.stdin.isatty():raise ValueError('Открой настройку в обычном локальном терминале.')
@@ -61,6 +62,8 @@ def main():
     action=input('Выбор [1]: ').strip() or '1'
     if action=='1':
         print('Создай отдельного бота через https://t.me/BotFather → /newbot. Токен не отправляй никому.')
+        if config:
+            print('Перед повторной привязкой останови монитор (STOP-WINDOWS.cmd), чтобы он не получал команды одновременно с настройкой.')
         # getpass can fall back to visible input on unsupported terminals; fail closed.
         import warnings
         with warnings.catch_warnings():
