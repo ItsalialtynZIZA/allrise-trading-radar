@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": 1797295796457,
+  "checkedAt": 1797366101408,
   "marketAt": null,
   "marketFresh": false,
   "marketSource": null,
@@ -8,39 +8,39 @@
   "marketErrors": [
     {
       "symbol": "BTCUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     },
     {
       "symbol": "ETHUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     },
     {
       "symbol": "SOLUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     },
     {
       "symbol": "BNBUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     },
     {
       "symbol": "XRPUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     },
     {
       "symbol": "DOGEUSDT",
-      "error": "HTTP 451"
+      "error": "Binance returned HTTP 451 on GitHub-hosted runner; disabled there"
     }
   ],
   "spotContext": {
     "ok": true,
     "symbol": "BTC/USD",
-    "price": 45700.0,
-    "changePct": 0.8830022075055233,
-    "closedAt": 1797292799999,
+    "price": 45412.2,
+    "changePct": 0.23352109194285653,
+    "closedAt": 1797364799999,
     "source": "Kraken Spot",
     "currency": "USD"
   },
-  "newsAt": 1797295796457,
+  "newsAt": 1797366101408,
   "newsFresh": true,
   "news": [
     {
