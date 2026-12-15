@@ -16,6 +16,9 @@ function render(s){
  el('localStatus').textContent=status+(s.errors.length?' · ошибок: '+s.errors.length:'')+(s.storageError?' · журнал не сохранён':'');
  el('localStatus').className='note '+(current&&s.status==='ok'?'green':'gold');
  el('localTime').textContent=formatAt(s.completedAt);
+ const telegram=s.telegram||{},configured=telegram.status==='ready'||telegram.status==='error';
+ el('localTelegram').textContent=telegram.status==='ready'?'Telegram: подключён · проверка каждые '+s.intervalSeconds+' сек после цикла · последняя отправка '+formatAt(telegram.lastSent):telegram.status==='error'?'Telegram: ошибка настройки или отправки · проверь TELEGRAM-WINDOWS.cmd':'Telegram: не настроен';
+ el('localTelegram').className='note '+(telegram.status==='ready'&&current?'green':'gold');
  const rows=el('localRows');rows.replaceChildren();
  for(const p of s.pairs){
   if(!validSymbol(p?.symbol))continue;
@@ -26,6 +29,7 @@ function render(s){
    const f=p.frames?.[frame], d=current&&f&&Number.isFinite(f.closedAt)&&f.closedAt<Date.now()&&Date.now()-f.closedAt<=ms+90000?f.direction:null;
    cell(tr,direction(d),d==='up'?'up':d==='down'?'down':'muted');
   }
+  const scenario=current&&configured?telegram.scenarios?.[p.symbol]?.state:null;cell(tr,['LONG','SHORT','WAIT'].includes(scenario)?scenario:'—',scenario==='LONG'?'up':scenario==='SHORT'?'down':'gold');
   rows.append(tr);
  }
  const history=el('localEvents');history.replaceChildren();
@@ -38,7 +42,7 @@ function render(s){
 async function refresh(){
  if(pending)return;pending=true;
  try{const r=await fetch('/api/local-monitor',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();render(await r.json())}
- catch{el('localStatus').textContent='Локальный монитор не запущен. Запусти START-WINDOWS.cmd или START-MAC-LINUX.sh.';el('localStatus').className='note gold';el('localRows').replaceChildren();el('localTime').textContent='—'}
+ catch{el('localStatus').textContent='Локальный монитор не запущен. Запусти START-WINDOWS.cmd или START-MAC-LINUX.sh.';el('localStatus').className='note gold';el('localRows').replaceChildren();el('localTime').textContent='—';el('localTelegram').textContent='Telegram: монитор недоступен'}
  finally{pending=false}
 }
 el('localRefresh').onclick=refresh;refresh();setInterval(refresh,10000);

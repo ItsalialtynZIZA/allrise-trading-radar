@@ -16,10 +16,15 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from market_snapshot import PAIRS, fetch, clean_error, milli_now
+from signal_review import STEPS
+from telegram_alerts import Alerts, load_config, TelegramError
 
 ROOT = Path(__file__).resolve().parents[1]
-FRAMES = {'15m':900000, '1h':3600000, '4h':14400000}
+FRAMES = STEPS
+BASE_FRAMES = ('15m','1h','4h')
+SIGNAL_FRAMES = ('5m','15m','1h','4h','1d')
 INTERVAL = 60
+TELEGRAM_INTERVAL = 15
 MAX_AGE = 180000
 LOG = logging.getLogger('allrise.monitor')
 FILES = {'/':'index.html', '/index.html':'index.html', **{
@@ -50,15 +55,27 @@ def analyze(rows, frame, now):
         t,end=int(row[0]),int(row[6])
         o,h,l,c,v=map(number,row[1:6])
         if t%step or end!=t+step-1 or not 0<l<=min(o,c)<=max(o,c)<=h or v<0: raise ValueError('Invalid OHLC')
-        if end<now: closed.append((t,end,c))
+        if end<now: closed.append((t,end,c,o,h,l,v))
     if len(closed)<51 or any(b[0]-a[0]!=step for a,b in zip(closed,closed[1:])): raise ValueError('Missing candles')
     last=closed[-1]
     if not 0<now-last[1]<=step+90000: raise ValueError('Stale candles')
     values=[x[2] for x in closed]
     e20,e50=ema(values,20),ema(values,50)
     direction='up' if last[2]>e20>e50 else 'down' if last[2]<e20<e50 else 'flat'
-    return {'direction':direction,'closedAt':last[1],'close':last[2],
-            'changePct':(last[2]/closed[-2][2]-1)*100}
+    changes=[b-a for a,b in zip(values,values[1:])]
+    gain=sum(max(0,x) for x in changes[:14])/14
+    loss=sum(max(0,-x) for x in changes[:14])/14
+    for x in changes[14:]:
+        gain=(gain*13+max(0,x))/14;loss=(loss*13+max(0,-x))/14
+    r=50 if gain==loss==0 else 100 if loss==0 else 100-100/(1+gain/loss)
+    tr=[max(b[4]-b[5],abs(b[4]-a[2]),abs(b[5]-a[2])) for a,b in zip(closed,closed[1:])]
+    atr=sum(tr[:14])/14
+    for x in tr[14:]:atr=(atr*13+x)/14
+    hist=closed[-21:-1]
+    average=sum(x[6] for x in hist)/len(hist)
+    return {'direction':direction,'closedAt':last[1],'close':last[2],'open':last[3],
+            'changePct':(last[2]/closed[-2][2]-1)*100,
+            'r':r,'atr':atr,'vol':last[6]/(average or 1), 'support':min(x[5] for x in hist),'resistance':max(x[4] for x in hist)}
 
 def ticker(raw,symbol,now):
     if not isinstance(raw,dict) or raw.get('symbol')!=symbol: raise ValueError('Wrong ticker')
@@ -67,7 +84,7 @@ def ticker(raw,symbol,now):
     return {'price':p,'changePct':change,'at':stamp}
 
 def api(path, params):
-    if path not in ('/fapi/v1/klines','/fapi/v1/ticker/24hr'): raise ValueError('Unknown endpoint')
+    if path not in ('/fapi/v1/klines','/fapi/v1/ticker/24hr','/fapi/v1/premiumIndex'): raise ValueError('Unknown endpoint')
     return json.loads(fetch('https://fapi.binance.com'+path+'?'+urlencode(params)))
 
 def initial(symbols):
@@ -75,8 +92,9 @@ def initial(symbols):
         'completedAt':None,'intervalSeconds':INTERVAL,'status':'starting','pairs':[],
         'errors':[],'events':[],'symbols':list(symbols)}
 
-def collect(symbols, previous, request=api, clock=milli_now):
+def collect(symbols, previous, request=api, clock=milli_now, signals=False):
     state=initial(symbols);state['checkedAt']=clock()
+    state['intervalSeconds']=TELEGRAM_INTERVAL if signals else INTERVAL
     history=previous.get('events',[]) if isinstance(previous,dict) else []
     state['events']=list(history)[:100]
     keys={e['key'] for e in state['events'] if isinstance(e,dict) and 'key' in e}
@@ -84,13 +102,17 @@ def collect(symbols, previous, request=api, clock=milli_now):
     for symbol in symbols:
         if blocked: break
         pair={'symbol':symbol,'ticker':None,'frames':{}}
-        for frame in ('ticker',*FRAMES):
+        for frame in (('ticker',*SIGNAL_FRAMES,'funding') if signals else ('ticker',*BASE_FRAMES)):
             try:
                 if frame=='ticker':
                     value=request('/fapi/v1/ticker/24hr',{'symbol':symbol})
                     pair['ticker']=ticker(value,symbol,clock())
+                elif frame=='funding':
+                    raw=request('/fapi/v1/premiumIndex',{'symbol':symbol})
+                    if raw.get('symbol')!=symbol:raise ValueError('Wrong funding symbol')
+                    pair['funding']=number(raw['lastFundingRate'])
                 else:
-                    raw=request('/fapi/v1/klines',{'symbol':symbol,'interval':frame,'limit':150})
+                    raw=request('/fapi/v1/klines',{'symbol':symbol,'interval':frame,'limit':180 if signals else 150})
                     pair['frames'][frame]=analyze(raw,frame,clock())
             except Exception as exc:
                 state['errors'].append({'symbol':symbol,'frame':frame,'error':clean_error(exc)})
@@ -108,6 +130,18 @@ def collect(symbols, previous, request=api, clock=milli_now):
                 state['events'].insert(0,{'key':key,'symbol':symbol,'frame':'1h','closedAt':hourly['closedAt'],
                  'changePct':hourly['changePct'],'direction':hourly['direction']})
                 keys.add(key)
+    if signals and not blocked and any(s!='BTCUSDT' for s in symbols):
+        state['btcContext']=next((p['frames'].get('15m') for p in state['pairs'] if p['symbol']=='BTCUSDT'),None)
+        if 'BTCUSDT' not in symbols:
+            try:
+                state['btcContext']=analyze(request('/fapi/v1/klines',{'symbol':'BTCUSDT','interval':'15m','limit':180}),'15m',clock())
+            except Exception as exc:
+                state['errors'].append({'symbol':'BTCUSDT','frame':'15m','error':clean_error(exc)})
+                if isinstance(exc,HTTPError) and exc.code in (403,451,418,429):
+                    blocked=exc.code
+                    try: delay=int(exc.headers.get('Retry-After','0')) if exc.headers else 0
+                    except (TypeError,ValueError):delay=0
+                    cooldown=0 if blocked in (403,451) else min(3600,max(900 if blocked==418 else 120,delay))
     state['events']=state['events'][:100];state['completedAt']=clock()
     state['status']='restricted' if blocked in (403,451) else 'rate-limited' if blocked else 'partial' if state['errors'] else 'ok'
     return state,cooldown
@@ -140,11 +174,23 @@ class Monitor:
     def __init__(self,symbols,path):
         self.symbols=symbols;self.path=path;self.lock=threading.Lock()
         self.state=initial(symbols);self.state['events']=load_events(path)
+        self.telegram_path=path.parent/'telegram-settings.json'
+        self.alerts=Alerts(path.parent/'telegram-delivery.json')
         self.stop=threading.Event();self.failed=threading.Event()
     def get(self):
         with self.lock: return json.dumps(self.state,ensure_ascii=False,allow_nan=False).encode()
     def run_once(self):
-        state,delay=collect(self.symbols,self.state)
+        config=None;config_error=False
+        try:config=load_config(self.telegram_path)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):config_error=True
+        state,delay=collect(config['symbols'] if config else self.symbols,self.state,signals=bool(config))
+        try:
+            state['telegram']=self.alerts.process(state,config,milli_now)
+        except (OSError,ValueError,TypeError,KeyError,TelegramError):
+            # Never log Telegram URLs, credentials or a raw API response.
+            state['telegram']={'status':'error','error':'Telegram notification unavailable'}
+        if config_error:state['telegram']={'status':'error','error':'Invalid local Telegram settings'}
+        state.pop('btcContext',None)
         try: atomic_save(self.path,state)
         except OSError:state['storageError']=True
         with self.lock:self.state=state
@@ -159,7 +205,7 @@ class Monitor:
                     LOG.info('Market state=%s pairs=%d errors=%d storage_error=%s',status,len(state['pairs']),len(state['errors']),bool(state.get('storageError')))
                     last_status=status
                 if status=='restricted':return  # no retry or alternate route
-                if self.stop.wait(max(INTERVAL,delay)):return
+                if self.stop.wait(max(state.get('intervalSeconds',INTERVAL),delay)):return
         except Exception:
             LOG.exception('Unexpected monitor worker failure')
             self.failed.set()

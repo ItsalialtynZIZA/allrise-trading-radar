@@ -2,7 +2,7 @@
 from pathlib import Path
 import re,sys
 root=Path(__file__).resolve().parents[1]
-blocked={'.env','.env.local','.env.production','credentials.json'}
+blocked={'.env','.env.local','.env.production','credentials.json','telegram-settings.json','telegram-delivery.json','monitor.json'}
 secret_patterns=[
  re.compile(r'gh[pousr]_[A-Za-z0-9]{25,}'),
  re.compile(r'github_pat_[A-Za-z0-9_]{30,}'),
