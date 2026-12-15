@@ -22,3 +22,6 @@ telegram-settings.json
 telegram-delivery.json
 monitor.json
 monitor.log*
+
+telegram-controls.json
+binance-account.json

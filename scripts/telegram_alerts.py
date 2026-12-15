@@ -12,7 +12,7 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
-from signal_review import review
+from signal_review import review, MODE_NAMES, FRAME_NAMES, HORIZONS
 
 TOKEN_RE=re.compile(r'[0-9]{5,16}:[A-Za-z0-9_-]{25,100}')
 SYMBOL_RE=re.compile(r'[A-Z0-9]{1,30}USDT')
@@ -114,17 +114,17 @@ def load_config(path):
 def at(ms):return datetime.fromtimestamp(ms/1000,TZ).strftime('%d.%m %H:%M:%S')
 def fmt(x):return format(x,'.8g')
 def signal_message(symbol,r,now):
-    return (('🟢' if r['state']=='LONG' else '🔴')+f" ALLRISE · {symbol} · {r['state']}\n"
-        f"Сценарий подтверждён правилами на {at(now)} (UTC+5). Не приказ на вход.\n"
-        f"Цена наблюдения: {fmt(r['price'])} USDT\n"
-        f"Зона наблюдения: {fmt(r['zoneLow'])} – {fmt(r['zoneHigh'])}\n"
-        f"Условный стоп: {fmt(r['stop'])} ({r['riskPct']:.2f}% цены)\n"
-        f"Условная цель 2R: {fmt(r['target'])}\n"
-        f"1ч / 15м / 5м и BTC: совпали. Объём 5м {r['vol5']:.2f}×, 15м {r['vol15']:.2f}×.\n"
-        f"Перепроверить не позже {at(r['reviewUntil'])} (UTC+5), примерно через {(r['reviewUntil']-now+59999)//60000} мин., следующая 5м свеча. "
-        "Это окно наблюдения, а не прогноз времени удержания.\n"
-        + ('⚠ '+' '.join(r['warnings'])+'\n' if r['warnings'] else '')
-        + 'Уровни — пример без комиссий, funding и проскальзывания. Сделки не открываются автоматически.')
+    mode=r.get('mode','short')
+    horizon=HORIZONS.get(mode,HORIZONS['short'])
+    # The horizon is a monitoring style, not a forecast. The next bar is a
+    # hard revalidation deadline; never imply a profitable holding duration.
+    return (('🟢' if r['state']=='LONG' else '🔴')+f" {symbol} · {r['state']} · {MODE_NAMES[mode]}\n"
+        f"Условия совпали — можно рассмотреть сценарий.\n"
+        f"Цена: {fmt(r['price'])} USDT | зона: {fmt(r['zoneLow'])}–{fmt(r['zoneHigh'])}\n"
+        f"Условный SL: {fmt(r['stop'])} | TP 2R: {fmt(r['target'])}\n"
+        f"Ориентир наблюдения: {horizon}. Перепроверить до {at(r['reviewUntil'])} UTC+5 (следующая {FRAME_NAMES.get(r.get('fastFrame'),'5м')} свеча).\n"
+        + ('⚠ '+' '.join(r.get('warnings',[]))+'\n' if r.get('warnings') else '')
+        + 'Не прогноз удержания. Уровни примерные, без комиссий и проскальзывания. При потере подтверждения — WAIT.')
 
 class Alerts:
     def __init__(self,path,sender=call):
@@ -139,7 +139,7 @@ class Alerts:
             data=read_private(self.path,70000)
             if data.get('profile')!=self.profile:return
             self.attempted=[x for x in data.get('attempted',[])[:200] if isinstance(x,str) and len(x)<160]
-            self.active={s:a for s,a in data.get('active',{}).items() if SYMBOL_RE.fullmatch(s) and isinstance(a,dict) and a.get('state') in ('LONG','SHORT') and type(a.get('closedAt')) is int}
+            self.active={s:a for s,a in data.get('active',{}).items() if (SYMBOL_RE.fullmatch(s) or (':' in s and s.split(':',1)[0] in MODE_NAMES and SYMBOL_RE.fullmatch(s.split(':',1)[1]))) and isinstance(a,dict) and a.get('state') in ('LONG','SHORT') and type(a.get('closedAt')) is int}
             self.last_sent=data.get('lastSent') if type(data.get('lastSent')) is int else None
         except (OSError,ValueError,TypeError,AttributeError):pass
     def persist(self):
@@ -155,7 +155,7 @@ class Alerts:
         except (OSError,ValueError):
             self.attempted=old_attempted;self.active=old_active;self.error='local storage unavailable';return False
         try:
-            self.sender(config['token'],'sendMessage',{'chat_id':config['chat'],'text':text,'link_preview_options':{'is_disabled':True}})
+            self.sender(config['token'],'sendMessage',{'chat_id':config['chat'],'text':text,'link_preview_options':{'is_disabled':True},**({'reply_markup':{'inline_keyboard':[[{'text':'Открыть Binance · график','url':'https://www.binance.com/en-KZ/futures/'+key.split(':')[1]}]]}} if re.fullmatch(r'(scalp|short|intraday):[A-Z0-9]{1,30}USDT:[0-9]+:(LONG|SHORT)',key) else {})})
             self.last_sent=now;self.error=None
             try:self.persist()
             except (OSError,ValueError):self.error='local storage unavailable'
@@ -172,7 +172,7 @@ class Alerts:
                 except (OSError,ValueError):self.error='local storage unavailable';self.disabled=True
             else:self.next_send=now+60000
             return False
-    def process(self,state,config,clock):
+    def process(self,state,config,clock,mode='short',paused=False):
         self.select(config)
         if not config:return {'status':'not-configured'}
         pairs={p['symbol']:p for p in state.get('pairs',[])}
@@ -182,18 +182,21 @@ class Alerts:
         for symbol in config['symbols']:
             now=clock()
             p=pairs.get(symbol,{'symbol':symbol})
-            r=review(p,btc,now,blocked)
-            summaries[symbol]={'state':r['state'],'reason':r['reason'],'reviewUntil':r.get('reviewUntil')}
-            old=self.active.get(symbol)
+            r=review(p,btc,now,blocked,mode=mode)
+            summaries[symbol]={'state':r['state'],'reason':r['reason'],'reviewUntil':r.get('reviewUntil'),**{k:r[k] for k in ('price','stop','target','zoneLow','zoneHigh','riskPct','warnings','fastFrame','mode') if k in r}}
+            slot=mode+':'+symbol
+            old=self.active.get(slot) or (self.active.get(symbol) if mode=='short' else None)
+            if paused:continue
             if r['state'] in ('LONG','SHORT'):
                 if r['reviewUntil']-now<=10000:continue  # do not send a nearly expired scenario
-                key=f"{symbol}:{r['closedAt']}:{r['state']}"
+                key=f"{mode}:{symbol}:{r['closedAt']}:{r['state']}"
                 if old and old['state']==r['state'] and old['closedAt']==r['closedAt']:continue
-                self.send(config,key,signal_message(symbol,r,now),now,lambda:self.active.update({symbol:{'state':r['state'],'closedAt':r['closedAt']}}))
+                if mode=='short' and f"{symbol}:{r['closedAt']}:{r['state']}" in self.attempted:continue
+                self.send(config,key,signal_message(symbol,r,now),now,lambda:self.active.update({slot:{'state':r['state'],'closedAt':r['closedAt']}}))
             elif old:
                 # Data unavailable is not evidence of a reversal; distinguish it.
-                key=f"{symbol}:{old['closedAt']}:{old['state']}:WAIT"
+                key=f"{mode}:{symbol}:{old['closedAt']}:{old['state']}:WAIT"
                 label='Условия больше не подтверждены.' if r['available'] else 'Свежая проверка недоступна.'
                 message=f"🟡 ALLRISE · {symbol} · WAIT\nПрежний {old['state']}: {label}\n{r['reason']}\nНа {at(now)} (UTC+5). Это не команда закрыть/открыть сделку."
-                self.send(config,key,message,now,lambda:self.active.pop(symbol,None))
-        return {'status':'error' if self.error else 'ready','lastSent':self.last_sent,'error':self.error,'scenarios':summaries}
+                self.send(config,key,message,now,lambda:(self.active.pop(slot,None),self.active.pop(symbol,None)))
+        return {'status':'error' if self.error else 'ready','lastSent':self.last_sent,'error':self.error,'scenarios':summaries,'mode':mode,'paused':paused}

@@ -23,7 +23,7 @@ DESCRIPTION = "ALLRISE Trading Radar - local public market observer (current use
 URL = "http://127.0.0.1:8765/"
 FILES = (
     "scripts/local_monitor.py", "scripts/market_snapshot.py", "scripts/windows_setup.py",
-    "scripts/signal_review.py", "scripts/telegram_alerts.py", "scripts/telegram_setup.py",
+    "scripts/signal_review.py", "scripts/telegram_alerts.py", "scripts/telegram_setup.py", "scripts/telegram_menu.py",
     "web/index.html", "web/style.css", "web/analysis.js", "web/app.js",
     "web/advisor.js", "web/advisor-ui.js", "web/advanced.js", "web/advanced-ui.js",
     "web/server-ui.js", "web/freshness.js", "web/local-monitor-ui.js",

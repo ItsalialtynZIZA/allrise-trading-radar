@@ -17,7 +17,7 @@ function render(s){
  el('localStatus').className='note '+(current&&s.status==='ok'?'green':'gold');
  el('localTime').textContent=formatAt(s.completedAt);
  const telegram=s.telegram||{},configured=telegram.status==='ready'||telegram.status==='error';
- el('localTelegram').textContent=telegram.status==='ready'?'Telegram: подключён · проверка каждые '+s.intervalSeconds+' сек после цикла · последняя отправка '+formatAt(telegram.lastSent):telegram.status==='error'?'Telegram: ошибка настройки или отправки · проверь TELEGRAM-WINDOWS.cmd':'Telegram: не настроен';
+ el('localTelegram').textContent=telegram.status==='ready'?('Telegram: '+(telegram.paused?'сигналы на паузе':'подключён')+' · '+({scalp:'скальпинг 1м/5м/15м',short:'краткосрочный 5м/15м/1ч',intraday:'внутридневной 15м/1ч/4ч'}[telegram.mode]||'режим не определён')+' · проверка каждые '+s.intervalSeconds+' сек после цикла · последняя отправка '+formatAt(telegram.lastSent)):telegram.status==='error'?'Telegram: ошибка настройки или отправки · проверь TELEGRAM-WINDOWS.cmd':'Telegram: не настроен';
  el('localTelegram').className='note '+(telegram.status==='ready'&&current?'green':'gold');
  const rows=el('localRows');rows.replaceChildren();
  for(const p of s.pairs){
