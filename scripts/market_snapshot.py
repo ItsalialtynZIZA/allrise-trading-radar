@@ -100,22 +100,22 @@ def spot_context(now):
         return {'ok':True,'symbol':'BTC/USD','price':price,'changePct':(price/previous-1)*100,'closedAt':stamp,'source':'Kraken Spot','currency':'USD'}
     except Exception as exc: return {'ok':False,'source':'Kraken Spot','error':clean_error(exc)}
 
-def collect():
+def collect(allow_binance=True):
     now=milli_now()
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results=[pool.submit(market_one,s,now) for s in PAIRS]
+        results=[pool.submit(market_one,s,now) for s in PAIRS] if allow_binance else []
         feeds=[pool.submit(news_one,f) for f in FEEDS]
         market=[f.result() for f in results]; news=[f.result() for f in feeds]
     pairs=[x[0] for x in market if x[0] is not None]
-    errors=[x[1] for x in market if x[1] is not None]
+    errors=[x[1] for x in market if x[1] is not None] if allow_binance else [{'symbol':s,'error':'Binance returned HTTP 451 on GitHub-hosted runner; disabled there'} for s in PAIRS]
     items=sorted([i for f in news for i in f[0]],key=lambda x:x['publishedAt'],reverse=True)[:15]
     sources=[f[1] for f in news]
     eventpairs=[p for p in pairs if abs(p['changePct'])>=2]
     return {'schemaVersion':1,'checkedAt':now,'marketAt':now if pairs else None,'marketFresh':bool(pairs),'marketSource':'Binance Futures · GitHub' if pairs else None,'pairs':pairs,'marketErrors':errors,'spotContext':None if pairs else spot_context(now),'newsAt':now if any(s['ok'] for s in sources) else None,'newsFresh':any(s['ok'] for s in sources),'news':items,'newsSources':sources,'events':[{'at':now,'pairs':eventpairs}] if eventpairs else []}
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
-    snapshot=collect()
+    parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,required=True);parser.add_argument('--github-hosted',action='store_true',help='Use only permitted fallback context and news on GitHub-hosted runner');args=parser.parse_args()
+    snapshot=collect(allow_binance=not args.github_hosted)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(snapshot,ensure_ascii=False,allow_nan=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({'pairs':len(snapshot['pairs']),'news':len(snapshot['news']),'errors':snapshot['marketErrors'],'spot':bool((snapshot.get('spotContext') or {}).get('ok'))},ensure_ascii=False))

@@ -39,3 +39,14 @@ class MarketTests(unittest.TestCase):
         self.assertFalse(valid({'schemaVersion':1,'checkedAt':1,'pairs':[{'symbol':'FAKE'}],'news':[]}))
 
 if __name__=='__main__':unittest.main()
+
+class HostedPolicyTests(unittest.TestCase):
+    @patch.object(m,'news_one',return_value=([],{'name':'test','ok':True,'error':None}))
+    @patch.object(m,'spot_context',return_value={'ok':True,'source':'Kraken Spot'})
+    @patch.object(m,'market_one')
+    def test_hosted_mode_does_not_retry_restricted_exchange(self,market,spot,news):
+        snapshot=m.collect(allow_binance=False)
+        market.assert_not_called()
+        self.assertEqual(snapshot['pairs'],[])
+        self.assertTrue(snapshot['spotContext']['ok'])
+        self.assertIn('HTTP 451',snapshot['marketErrors'][0]['error'])

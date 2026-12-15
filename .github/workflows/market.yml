@@ -29,7 +29,7 @@ jobs:
           python3 scripts/security_check.py
           python3 -m unittest discover -s tests -v
       - name: Collect public snapshot
-        run: python3 scripts/market_snapshot.py --output /tmp/allrise-market.json
+        run: python3 scripts/market_snapshot.py --github-hosted --output /tmp/allrise-market.json
       - name: Publish only public data
         env:
           GITHUB_TOKEN: ${{ github.token }}
