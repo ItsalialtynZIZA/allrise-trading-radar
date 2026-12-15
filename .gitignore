@@ -1,0 +1,18 @@
+# Never commit personal settings, runtime data, credentials or keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db
+.secrets/
+credentials/
+runtime/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+.DS_Store

@@ -1,0 +1,6 @@
+(function(root){
+function ema(xs,n){if(xs.length<n)return [];const a=2/(n+1);let e=xs.slice(0,n).reduce((s,x)=>s+x,0)/n;let out=Array(n-1).fill(null).concat(e);for(let i=n;i<xs.length;i++){e=xs[i]*a+e*(1-a);out.push(e)}return out}
+function rsi(xs,n=14){if(xs.length<=n)return null;let g=0,l=0;for(let i=1;i<=n;i++){const d=xs[i]-xs[i-1];g+=Math.max(0,d);l+=Math.max(0,-d)}g/=n;l/=n;for(let i=n+1;i<xs.length;i++){const d=xs[i]-xs[i-1];g=(g*(n-1)+Math.max(0,d))/n;l=(l*(n-1)+Math.max(0,-d))/n}return l===0?(g===0?50:100):100-100/(1+g/l)}
+function analyze(c){if(c.length<51)return null;const xs=c.map(x=>x.c), e20=ema(xs,20).at(-1),e50=ema(xs,50).at(-1),last=c.at(-1),r=rsi(xs);let tr=[];for(let i=1;i<c.length;i++)tr.push(Math.max(c[i].h-c[i].l,Math.abs(c[i].h-c[i-1].c),Math.abs(c[i].l-c[i-1].c)));let atr=tr.slice(0,14).reduce((s,v)=>s+v,0)/14;for(let i=14;i<tr.length;i++)atr=(atr*13+tr[i])/14;const hist=c.slice(-21,-1),support=Math.min(...hist.map(x=>x.l)),resistance=Math.max(...hist.map(x=>x.h)),vol=last.v/(hist.reduce((s,x)=>s+x.v,0)/hist.length||1);const direction=last.c>e20&&e20>e50?'up':last.c<e20&&e20<e50?'down':'flat';return {e20,e50,r,atr,atrPct:atr/last.c*100,support,resistance,vol,direction,last}}
+root.Radar={ema,rsi,analyze};if(typeof module!=='undefined')module.exports=root.Radar;
+})(typeof window!=='undefined'?window:globalThis);
