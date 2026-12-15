@@ -30,3 +30,27 @@ jobs:
           python3 -m unittest discover -s tests -v
           for file in web/*.js; do node --check "$file"; done
           node --test tests/*.test.cjs
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch exact public commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Check Windows installer and Task Scheduler offline
+        shell: pwsh
+        env:
+          ALLRISE_WINDOWS_SMOKE: '1'
+          PYTHONUTF8: '1'
+        run: |
+          python scripts/security_check.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/freshness.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
