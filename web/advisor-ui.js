@@ -4,7 +4,7 @@ const el=id=>document.getElementById(id);
 const make=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x};
 const higherTF={'1m':'15m','5m':'15m','15m':'1h','1h':'4h','4h':'1d','1d':null};
 const intervalMs={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
-const isRecent=(a,t)=>!!a&&Number.isFinite(a.last?.end)&&a.last.end<Date.now()+2000&&Date.now()-a.last.end<intervalMs[t]*1.5;
+const isRecent=(a,t)=>RadarFresh.recentAnalysis(a,t,Date.now());
 let tab='overview',digest='',lastPlan=null,lastRiskDigest='',lastSymbol='',scanBusy=false,scanAt=0,scanData=[];
 let eventList=safeLoad('radar-events',[]).filter(x=>x&&typeof x.key==='string'&&typeof x.symbol==='string'&&typeof x.side==='string'&&Number.isFinite(x.at)).slice(0,30);
 function renderEvents(){
@@ -78,7 +78,7 @@ el('clearEvents').onclick=()=>{eventList=[];save('radar-events',eventList);rende
 function updateRisk(){
  const n=id=>el(id).value.trim()===''?NaN:Number(el(id).value);
  const inp={capital:n('riskCapital'),riskPct:n('riskPct'),entry:n('riskEntry'),stop:n('riskStop'),target:n('riskTarget'),side:el('riskSide').value,feePct:n('riskFee')};
- const market=stats[symbol],canUse=market&&Date.now()-(market.updatedAt||0)<45000&&Number.isFinite(+market.lastPrice);el('usePrice').disabled=!canUse;
+ const market=stats[symbol],canUse=RadarFresh.tickerRecent(market,Date.now());el('usePrice').disabled=!canUse;
  const nearCurrent=canUse&&Number.isFinite(inp.entry)&&Math.abs(inp.entry-(+market.lastPrice))/(+market.lastPrice)<0.1;
  const k=JSON.stringify([inp,selectedAnalysis?.atrPct,symbol,tf,!!freshness(),nearCurrent]);
  if(k===lastRiskDigest)return;lastRiskDigest=k;
@@ -94,7 +94,7 @@ function updateRisk(){
  if(nearCurrent&&isRecent(selectedAnalysis,tf)&&freshness()&&r.stopPct<selectedAnalysis.atrPct)notes.push('Дистанция стопа в процентах меньше ATR выбранного интервала; обычные колебания могут задевать стоп.');
  set('riskMessage',notes.join(' '),notes.length>1?'gold':'');
 }
-el('riskForm').addEventListener('input',updateRisk);el('riskForm').addEventListener('submit',e=>e.preventDefault());el('usePrice').onclick=()=>{const market=stats[symbol];if(market&&Date.now()-market.updatedAt<45000){el('riskEntry').value=market.lastPrice;updateRisk()}};
+el('riskForm').addEventListener('input',updateRisk);el('riskForm').addEventListener('submit',e=>e.preventDefault());el('usePrice').onclick=()=>{const market=stats[symbol];if(RadarFresh.tickerRecent(market,Date.now())){el('riskEntry').value=market.lastPrice;updateRisk()}};
 function scanRender(){
  const box=el('scanRows');box.replaceChildren();const fresh=Date.now()-scanAt<120000;
  for(const q of scanData){
@@ -108,15 +108,15 @@ function scanRender(){
  updateScanPrices();
  if(!scanData.length){const tr=make('tr'),td=make('td','Добавь торговые пары в избранное.','muted');td.colSpan=7;tr.append(td);box.append(tr)}
 }
-function updateScanPrices(){for(const cell of el('scanRows').querySelectorAll('[data-scan-price]')){const s=stats[cell.dataset.scanPrice],fresh=s&&Date.now()-(s.updatedAt||0)<45000;const text=fresh?price(s.lastPrice)+' / '+sign(s.priceChangePercent):'—';if(cell.textContent!==text)cell.textContent=text;cell.className=fresh?(+s.priceChangePercent>=0?'up':'down'):'muted'}}
+function updateScanPrices(){for(const cell of el('scanRows').querySelectorAll('[data-scan-price]')){const s=stats[cell.dataset.scanPrice],fresh=RadarFresh.tickerRecent(s,Date.now());const text=fresh?price(s.lastPrice)+' / '+sign(s.priceChangePercent):'—';if(cell.textContent!==text)cell.textContent=text;cell.className=fresh?(+s.priceChangePercent>=0?'up':'down'):'muted'}}
 async function runScan(){
  if(scanBusy)return;scanBusy=true;el('scanNow').disabled=true;set('scanStatus','Обновление 15м и 1ч по избранным парам…');
  const names=[...new Set([symbol,...watch])].filter(s=>typeof s==='string'&&/^[A-Z0-9]{1,30}USDT$/.test(s)).slice(0,12);
  try{
   scanData=await Promise.all(names.map(async symbol=>{
    const [x,y]=await Promise.allSettled([get('/fapi/v1/klines',{symbol,interval:'15m',limit:150}),get('/fapi/v1/klines',{symbol,interval:'1h',limit:150})]);
-   const convert=r=>r.status==='fulfilled'&&Array.isArray(r.value)?Radar.analyze(closed(parse(r.value))):null;
-   return {symbol,a:convert(x),h:convert(y)};
+   const convert=(r,frame)=>r.status==='fulfilled'?analyzeRecent(r.value,frame):null;
+   return {symbol,a:convert(x,'15m'),h:convert(y,'1h')};
   }));
   scanAt=Date.now();const ok=scanData.filter(x=>x.a&&x.h).length;
   set('scanStatus','Обновлено '+time(scanAt)+' UTC+5 · '+ok+'/'+names.length+' пар с полными данными. До 12 пар, автообновление раз в минуту.');

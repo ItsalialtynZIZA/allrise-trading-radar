@@ -29,3 +29,4 @@ jobs:
           python3 scripts/security_check.py
           python3 -m unittest discover -s tests -v
           for file in web/*.js; do node --check "$file"; done
+          node --test tests/*.test.cjs

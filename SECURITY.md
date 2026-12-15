@@ -16,3 +16,10 @@ This repository contains source and public market/news observations only. Assume
 Use GitHub's private vulnerability reporting if enabled. Avoid disclosing a complete exploit or real credentials publicly. For an accidentally disclosed secret, revoke/rotate it immediately rather than relying on deletion.
 
 No system is perfectly secure; these controls reduce risk but do not certify the project against every attack.
+
+## Локальный монитор
+- Запускается как обычный пользователь, без прав администратора, без зависимостей и без секретов.
+- Слушает только 127.0.0.1; отклоняет чужой Host и Origin, не разрешает POST, выдачу произвольных файлов, директории и внешние встраивания.
+- В сети только публичные рыночные GET-запросы, журнал локальный, запись атомарная и ограничена 100 событиями.
+- При недоступности Binance или истечении времени свежести не маскирует ошибку данными другой биржи.
+- Не использовать пользовательскую машину в качестве self-hosted runner публичного репозитория. Не перенаправлять порт локального монитора на внешнюю сеть.

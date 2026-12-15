@@ -1,0 +1,206 @@
+"""Local-only Binance Futures observer; no credentials, orders, or remote control."""
+import argparse
+import json
+import math
+import os
+import re
+import tempfile
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from market_snapshot import PAIRS, fetch, clean_error, milli_now
+
+ROOT = Path(__file__).resolve().parents[1]
+FRAMES = {'15m':900000, '1h':3600000, '4h':14400000}
+INTERVAL = 60
+MAX_AGE = 180000
+FILES = {'/':'index.html', '/index.html':'index.html', **{
+    '/'+name:name for name in ('style.css','analysis.js','app.js','advisor.js','advisor-ui.js',
+    'advanced.js','advanced-ui.js','server-ui.js','freshness.js','local-monitor-ui.js')}}
+SECURITY = {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
+    'Referrer-Policy':'no-referrer', 'X-Frame-Options':'DENY',
+    'Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()',
+    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://fapi.binance.com wss://fstream.binance.com https://raw.githubusercontent.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}
+
+def number(value):
+    if isinstance(value,bool): raise ValueError('Invalid number')
+    n=float(value)
+    if not math.isfinite(n): raise ValueError('Invalid number')
+    return n
+
+def ema(values, length):
+    out=sum(values[:length])/length
+    for x in values[length:]: out+=(x-out)*2/(length+1)
+    return out
+
+def analyze(rows, frame, now):
+    step=FRAMES[frame]
+    if not isinstance(rows,list) or not 51<=len(rows)<=200: raise ValueError('Invalid candle count')
+    closed=[]
+    for row in rows:
+        if not isinstance(row,list) or len(row)<7: raise ValueError('Invalid candle')
+        t,end=int(row[0]),int(row[6])
+        o,h,l,c,v=map(number,row[1:6])
+        if t%step or end!=t+step-1 or not 0<l<=min(o,c)<=max(o,c)<=h or v<0: raise ValueError('Invalid OHLC')
+        if end<now: closed.append((t,end,c))
+    if len(closed)<51 or any(b[0]-a[0]!=step for a,b in zip(closed,closed[1:])): raise ValueError('Missing candles')
+    last=closed[-1]
+    if not 0<now-last[1]<=step+90000: raise ValueError('Stale candles')
+    values=[x[2] for x in closed]
+    e20,e50=ema(values,20),ema(values,50)
+    direction='up' if last[2]>e20>e50 else 'down' if last[2]<e20<e50 else 'flat'
+    return {'direction':direction,'closedAt':last[1],'close':last[2],
+            'changePct':(last[2]/closed[-2][2]-1)*100}
+
+def ticker(raw,symbol,now):
+    if not isinstance(raw,dict) or raw.get('symbol')!=symbol: raise ValueError('Wrong ticker')
+    p=number(raw['lastPrice']); change=number(raw['priceChangePercent']); stamp=int(raw['closeTime'])
+    if p<=0 or not -5000<=now-stamp<=90000: raise ValueError('Stale ticker')
+    return {'price':p,'changePct':change,'at':stamp}
+
+def api(path, params):
+    if path not in ('/fapi/v1/klines','/fapi/v1/ticker/24hr'): raise ValueError('Unknown endpoint')
+    return json.loads(fetch('https://fapi.binance.com'+path+'?'+urlencode(params)))
+
+def initial(symbols):
+    return {'schemaVersion':1,'source':'Binance Futures · локальный монитор','checkedAt':None,
+        'completedAt':None,'intervalSeconds':INTERVAL,'status':'starting','pairs':[],
+        'errors':[],'events':[],'symbols':list(symbols)}
+
+def collect(symbols, previous, request=api, clock=milli_now):
+    state=initial(symbols);state['checkedAt']=clock()
+    history=previous.get('events',[]) if isinstance(previous,dict) else []
+    state['events']=list(history)[:100]
+    keys={e['key'] for e in state['events'] if isinstance(e,dict) and 'key' in e}
+    blocked=None;cooldown=0
+    for symbol in symbols:
+        if blocked: break
+        pair={'symbol':symbol,'ticker':None,'frames':{}}
+        for frame in ('ticker',*FRAMES):
+            try:
+                if frame=='ticker':
+                    value=request('/fapi/v1/ticker/24hr',{'symbol':symbol})
+                    pair['ticker']=ticker(value,symbol,clock())
+                else:
+                    raw=request('/fapi/v1/klines',{'symbol':symbol,'interval':frame,'limit':150})
+                    pair['frames'][frame]=analyze(raw,frame,clock())
+            except Exception as exc:
+                state['errors'].append({'symbol':symbol,'frame':frame,'error':clean_error(exc)})
+                if isinstance(exc,HTTPError) and exc.code in (403,451,418,429):
+                    blocked=exc.code
+                    try: delay=int(exc.headers.get('Retry-After','0')) if exc.headers else 0
+                    except (TypeError,ValueError): delay=0
+                    cooldown=0 if blocked in (403,451) else min(3600,max(900 if blocked==418 else 120,delay))
+                    break
+        state['pairs'].append(pair)
+        hourly=pair['frames'].get('1h')
+        if hourly and abs(hourly['changePct'])>=2:
+            key=symbol+':'+str(hourly['closedAt'])
+            if key not in keys:
+                state['events'].insert(0,{'key':key,'symbol':symbol,'frame':'1h','closedAt':hourly['closedAt'],
+                 'changePct':hourly['changePct'],'direction':hourly['direction']})
+                keys.add(key)
+    state['events']=state['events'][:100];state['completedAt']=clock()
+    state['status']='restricted' if blocked in (403,451) else 'rate-limited' if blocked else 'partial' if state['errors'] else 'ok'
+    return state,cooldown
+
+def load_events(path):
+    try:
+        if path.stat().st_size>150000: return []
+        data=json.loads(path.read_text(encoding='utf-8'))
+        result=[]
+        for e in data.get('events',[])[:100]:
+            if (isinstance(e,dict) and re.fullmatch(r'[A-Z0-9]{1,30}USDT',e.get('symbol',''))
+                and e.get('frame')=='1h' and isinstance(e.get('closedAt'),int)
+                and e.get('direction') in ('up','down','flat') and math.isfinite(float(e['changePct']))
+                and e.get('key')==e['symbol']+':'+str(e['closedAt'])):
+                result.append({k:e[k] for k in ('key','symbol','frame','closedAt','direction','changePct')})
+        return result
+    except (OSError,ValueError,TypeError,KeyError,AttributeError): return []
+
+def atomic_save(path,state):
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,delete=False) as f:
+            tmp=Path(f.name);json.dump(state,f,ensure_ascii=False,allow_nan=False);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if tmp and tmp.exists():tmp.unlink()
+
+class Monitor:
+    def __init__(self,symbols,path):
+        self.symbols=symbols;self.path=path;self.lock=threading.Lock()
+        self.state=initial(symbols);self.state['events']=load_events(path)
+        self.stop=threading.Event()
+    def get(self):
+        with self.lock: return json.dumps(self.state,ensure_ascii=False,allow_nan=False).encode()
+    def run_once(self):
+        state,delay=collect(self.symbols,self.state)
+        try: atomic_save(self.path,state)
+        except OSError:state['storageError']=True
+        with self.lock:self.state=state
+        return state,delay
+    def run(self):
+        while not self.stop.is_set():
+            state,delay=self.run_once()
+            if state['status']=='restricted':return  # no retry or alternate route
+            if self.stop.wait(max(INTERVAL,delay)):return
+
+def handler(monitor):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def send(self,code,data=b'',kind='text/plain; charset=utf-8'):
+            self.send_response(code)
+            for k,v in SECURITY.items():self.send_header(k,v)
+            self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            if self.command!='HEAD':self.wfile.write(data)
+        def do_HEAD(self):self.do_GET()
+        def do_GET(self):
+            host=self.headers.get('Host')
+            expected={'127.0.0.1:'+str(self.server.server_port),'localhost:'+str(self.server.server_port)}
+            origin=self.headers.get('Origin')
+            if host not in expected or (origin and origin!='http://'+host):
+                return self.send(403,b'Forbidden')
+            if self.path=='/api/local-monitor':
+                return self.send(200,monitor.get(),'application/json; charset=utf-8')
+            file=FILES.get(self.path)
+            if file is None:return self.send(404,b'Not found')
+            try:data=(ROOT/'web'/file).read_bytes()
+            except OSError:return self.send(404,b'Not found')
+            kind='text/html' if file.endswith('.html') else 'text/css' if file.endswith('.css') else 'application/javascript'
+            return self.send(200,data,kind+'; charset=utf-8')
+        def do_POST(self):self.send(405,b'Method not allowed')
+        do_PUT=do_DELETE=do_PATCH=do_OPTIONS=do_POST
+    return Handler
+
+def main():
+    parser=argparse.ArgumentParser(description='ALLRISE local monitor (loopback only)')
+    parser.add_argument('--symbols',nargs='+',default=list(PAIRS))
+    parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--once',action='store_true')
+    parser.add_argument('--no-browser',action='store_true')
+    args=parser.parse_args()
+    symbols=list(dict.fromkeys(s.upper() for s in args.symbols))
+    if not 1<=len(symbols)<=6 or any(not re.fullmatch(r'[A-Z0-9]{1,30}USDT',s) for s in symbols):parser.error('1–6 USDT symbols required')
+    if not 1024<=args.port<=65535:parser.error('Port must be 1024–65535')
+    monitor=Monitor(symbols,Path.home()/'.allrise-radar'/'monitor.json')
+    if args.once:
+        state,_=monitor.run_once();print(json.dumps({'status':state['status'],'pairs':len(state['pairs']),'errors':state['errors']},ensure_ascii=False))
+        return 0 if state['status']=='ok' else 2
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(monitor))
+    server.daemon_threads=True
+    thread=threading.Thread(target=monitor.run,daemon=True);thread.start()
+    url='http://127.0.0.1:'+str(args.port)+'/'
+    print('ALLRISE: '+url+' | Ctrl+C to stop',flush=True)
+    if not args.no_browser:webbrowser.open(url)
+    try:server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:monitor.stop.set();server.server_close()
+    return 0
+if __name__=='__main__':raise SystemExit(main())
