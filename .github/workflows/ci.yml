@@ -52,5 +52,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/freshness.test.cjs
+          node --test tests/freshness.test.cjs tests/multiframe.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

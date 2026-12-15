@@ -64,6 +64,45 @@ function risk({capital,riskPct,entry,stop,target,side,feePct=0}){
   if(![quantity,notional,gain,rr].every(Number.isFinite))return {ok:false,error:'Значения выходят за диапазон расчёта.'};
   return {ok:true,budget,quantity,notional,gain,rr,stopPct:Math.abs(entry-stop)/entry*100,feeStop:quantity*(entry+stop)*fee,feeTarget:quantity*(entry+target)*fee};
 }
-root.RadarAdvisor={evaluate,risk};
+/* Fixed timeframe review; conservative rules, not a probability or order instruction. */
+function multiFrame({frames={},btc=null,isBtc=false,price=null,updated=0,now=Date.now(),funding=null,blocked=false}={}){
+ const intervals={'1h':3600000,'15m':900000,'5m':300000,'1d':86400000};
+ const latest=(a,tf)=>!!a&&['up','down','flat'].includes(a.direction)&&a.last?.end===Math.floor(now/intervals[tf])*intervals[tf]-1&&[a.last.c,a.last.o,a.r,a.vol,a.atr,a.support,a.resistance].every(Number.isFinite)&&a.last.c>0&&a.last.o>0&&a.r>=0&&a.r<=100&&a.vol>=0&&a.atr>0&&a.support>0&&a.resistance>=a.support;
+ const context=!blocked&&Number.isFinite(now)&&Number.isFinite(updated)&&updated>0&&updated<=now+5000&&now-updated<=45000;
+ const rows=['1h','15m','5m'].map(tf=>({tf,direction:context&&latest(frames[tf],tf)?frames[tf].direction:null,r:context&&latest(frames[tf],tf)?frames[tf].r:null,vol:context&&latest(frames[tf],tf)?frames[tf].vol:null}));
+ const checks=[],warnings=[];
+ const add=(label,ok,detail)=>checks.push({label,ok,detail});
+ const wait=()=>({state:'wait',rows,checks,warnings,levels:null,at:context?updated:null});
+ if(!context||rows.some(x=>!x.direction)||!Number.isFinite(price)||price<=0){
+  add('Свежие данные',false,'Нужны свежая котировка и последние закрытые свечи 1ч, 15м и 5м.');
+  return wait();
+ }
+ add('Свежие данные',true,'Последние закрытые свечи всех трёх интервалов.');
+ const a=frames['5m'],m=frames['15m'],side=frames['1h'].direction,up=side==='up';
+ const aligned=side!=='flat'&&rows.every(x=>x.direction===side);
+ add('Тренд 1ч → 15м → 5м',aligned,aligned?(up?'Все вверх':'Все вниз'):'Тренды расходятся или есть боковик.');
+ const btcOk=isBtc||latest(btc,'15m')&&side!=='flat'&&btc.direction===side;
+ add('BTC · 15м',btcOk,isBtc?'Выбрана пара BTCUSDT':!latest(btc,'15m')?'Нет свежей свечи BTC':btcOk?'Направление совпадает':'Направление не совпадает.');
+ const volume=a.vol>=1.5&&m.vol>=0.8;
+ add('Объём',volume,'5м: '+a.vol.toFixed(2)+'× (нужно ≥ 1,5×); 15м: '+m.vol.toFixed(2)+'× (нужно ≥ 0,8×).');
+ const momentum=side!=='flat'&&(up?a.r<70:m.r>30&&a.r>30)&&(up?m.r<70:true);
+ add('RSI 5м / 15м',momentum,a.r.toFixed(1)+' / '+m.r.toFixed(1)+(momentum?' · фильтр пройден':' · фильтр перегрева/перепроданности не пройден.'));
+ const level=up?a.resistance:a.support,broken=side!=='flat'&&(up?a.last.c>level&&a.last.c>a.last.o:a.last.c<level&&a.last.c<a.last.o);
+ add('Пробой закрытой свечой 5м',broken,broken?'Свеча закрылась за предыдущим диапазоном 20 свечей.':'Нет направленного закрытия за диапазоном.');
+ const held=broken&&(up?price>level:price<level);
+ const distance=Math.abs(price-level);
+ const near=held&&distance<=a.atr;
+ add('Цена после пробоя',near,!held?'Цена не удерживает пробой.':near?'Цена в пределах 1 ATR от уровня.':'Цена ушла дальше 1 ATR от уровня.');
+ const d=frames['1d'];if(latest(d,'1d')&&(up?d.r>=70:side==='down'&&d.r<=30))warnings.push('Дневной RSI '+d.r.toFixed(1)+': возможна резкая коррекция/отскок; не является прогнозом.');
+ if(Number.isFinite(funding)&&Math.abs(funding)>=0.0005)warnings.push('Повышенный по условному порогу funding ('+(funding*100).toFixed(4)+'%): проверь стоимость удержания позиции.');
+ if(checks.some(x=>!x.ok))return wait();
+ const stop=up?level-0.5*a.atr:level+0.5*a.atr,risk=Math.abs(price-stop),target=up?price+2*risk:price-2*risk;
+ if(![stop,target,risk].every(Number.isFinite)||stop<=0||target<=0||risk<=0){
+  add('Пример риска',false,'Нельзя построить положительные условные уровни.');
+  return wait();
+ }
+ return {state:up?'long':'short',rows,checks,warnings,at:updated,levels:{level,reference:price,stop,target,riskPct:risk/price*100,zoneMin:up?level:Math.max(0,level-a.atr),zoneMax:up?level+a.atr:level}};
+}
+root.RadarAdvisor={evaluate,risk,multiFrame};
 if(typeof module!=='undefined')module.exports=root.RadarAdvisor;
 })(typeof window!=='undefined'?window:globalThis);

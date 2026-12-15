@@ -50,7 +50,37 @@ function renderPlan(p,higher){
  }
  content.append(test,make('p',up?'Условие наблюдения: закрытие свечи выше сопротивления с повышенным объёмом. Возврат под уровень ослабляет сценарий.':'Условие наблюдения: закрытие свечи ниже поддержки с повышенным объёмом. Возврат выше уровня ослабляет сценарий.','note'));
 }
+let multiDigest='';
+function renderMultiFrame(){
+ const context=RadarAdvisor.multiFrame({frames:Object.fromEntries(TF.map((t,i)=>[t,advisorFrames[i]])),btc:btcAnalysis,isBtc:symbol==='BTCUSDT',price:currentTicker(symbol)?+currentTicker(symbol).lastPrice:null,updated:advisorUpdated,now:Date.now(),funding:advisorFunding,blocked:apiRestricted});
+ const key=JSON.stringify([symbol,context]);
+ if(multiDigest===key)return;multiDigest=key;
+ const title=el('entryVerdict');
+ title.textContent=context.state==='wait'?'WAIT · ждать подтверждения':context.state==='long'?'LONG · сценарий роста':'SHORT · сценарий снижения';
+ title.className=context.state==='wait'?'gold':context.state==='long'?'up':'down';
+ set('entryPair',symbol+' · 1ч / 15м / 5м');
+ set('entryUpdated',context.at?'Данные '+time(context.at)+' UTC+5':'Нет свежих данных');
+ const rows=el('entryFrames');rows.replaceChildren();
+ for(const r of context.rows){
+  const cell=make('div',undefined,'entry-frame');
+  cell.append(make('small',modes[r.tf]),make('b',r.direction?dirName(r.direction):'Нет данных',r.direction?trendClass(r.direction):'muted'),make('small',r.r===null?'—':'RSI '+fmt(r.r,1)+' · '+fmt(r.vol,2)+'×'));rows.append(cell);
+ }
+ const checks=el('entryChecks');checks.replaceChildren();
+ const sorted=[...context.checks].sort((a,b)=>Number(a.ok)-Number(b.ok));
+ for(const c of sorted){
+  const row=make('div',undefined,'entry-check');
+  row.append(make('span',c.ok?'✓':'!',c.ok?'up':'gold'),make('span',c.label+' · '+c.detail));checks.append(row);
+ }
+ const warning=el('entryWarnings');warning.replaceChildren();
+ for(const w of context.warnings)warning.append(make('div',w,'caution'));
+ const l=context.levels,levels=el('entryLevels');levels.hidden=!l;
+ if(l){
+  set('entryZone',price(l.zoneMin)+' – '+price(l.zoneMax));set('entryReference',price(l.reference));
+  set('entryStop',price(l.stop));set('entryTarget',price(l.target));set('entryRisk',fmt(l.riskPct,2)+'%');
+ }
+}
 function update(force=false){
+ renderMultiFrame();
  if(symbol!==lastSymbol){set('advisorMessage','');lastSymbol=symbol}updateScanPrices();
  const htf=higherTF[tf],higherRaw=htf?advisorFrames[TF.indexOf(htf)]:null,contextFresh=Date.now()-advisorUpdated<60000;
  const a=selectedAnalysis,higher=contextFresh&&isRecent(higherRaw,htf)?higherRaw:null,btc=contextFresh&&isRecent(btcAnalysis,'15m')?btcAnalysis:null;
