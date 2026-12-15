@@ -1,10 +1,13 @@
 """Local-only Binance Futures observer; no credentials, orders, or remote control."""
 import argparse
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import math
 import os
 import re
 import tempfile
+import sys
 import threading
 import time
 import webbrowser
@@ -18,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRAMES = {'15m':900000, '1h':3600000, '4h':14400000}
 INTERVAL = 60
 MAX_AGE = 180000
+LOG = logging.getLogger('allrise.monitor')
 FILES = {'/':'index.html', '/index.html':'index.html', **{
     '/'+name:name for name in ('style.css','analysis.js','app.js','advisor.js','advisor-ui.js',
     'advanced.js','advanced-ui.js','server-ui.js','freshness.js','local-monitor-ui.js')}}
@@ -136,7 +140,7 @@ class Monitor:
     def __init__(self,symbols,path):
         self.symbols=symbols;self.path=path;self.lock=threading.Lock()
         self.state=initial(symbols);self.state['events']=load_events(path)
-        self.stop=threading.Event()
+        self.stop=threading.Event();self.failed=threading.Event()
     def get(self):
         with self.lock: return json.dumps(self.state,ensure_ascii=False,allow_nan=False).encode()
     def run_once(self):
@@ -146,13 +150,25 @@ class Monitor:
         with self.lock:self.state=state
         return state,delay
     def run(self):
-        while not self.stop.is_set():
-            state,delay=self.run_once()
-            if state['status']=='restricted':return  # no retry or alternate route
-            if self.stop.wait(max(INTERVAL,delay)):return
+        last_status=None
+        try:
+            while not self.stop.is_set():
+                state,delay=self.run_once()
+                status=state['status']
+                if status!=last_status or state.get('storageError'):
+                    LOG.info('Market state=%s pairs=%d errors=%d storage_error=%s',status,len(state['pairs']),len(state['errors']),bool(state.get('storageError')))
+                    last_status=status
+                if status=='restricted':return  # no retry or alternate route
+                if self.stop.wait(max(INTERVAL,delay)):return
+        except Exception:
+            LOG.exception('Unexpected monitor worker failure')
+            self.failed.set()
 
 def handler(monitor):
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(10)
+            super().setup()
         def log_message(self,*args): pass
         def send(self,code,data=b'',kind='text/plain; charset=utf-8'):
             self.send_response(code)
@@ -179,6 +195,16 @@ def handler(monitor):
         do_PUT=do_DELETE=do_PATCH=do_OPTIONS=do_POST
     return Handler
 
+def configure_logging(directory):
+    try:
+        directory.mkdir(parents=True,exist_ok=True)
+        handler=RotatingFileHandler(directory/'monitor.log',maxBytes=512000,backupCount=2,encoding='utf-8')
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+        LOG.addHandler(handler);LOG.setLevel(logging.INFO)
+    except OSError:
+        # The observer can still run; snapshot reports storage failures.
+        LOG.addHandler(logging.NullHandler())
+
 def main():
     parser=argparse.ArgumentParser(description='ALLRISE local monitor (loopback only)')
     parser.add_argument('--symbols',nargs='+',default=list(PAIRS))
@@ -189,18 +215,39 @@ def main():
     symbols=list(dict.fromkeys(s.upper() for s in args.symbols))
     if not 1<=len(symbols)<=6 or any(not re.fullmatch(r'[A-Z0-9]{1,30}USDT',s) for s in symbols):parser.error('1–6 USDT symbols required')
     if not 1024<=args.port<=65535:parser.error('Port must be 1024–65535')
-    monitor=Monitor(symbols,Path.home()/'.allrise-radar'/'monitor.json')
+    state_dir=Path.home()/'.allrise-radar'
+    configure_logging(state_dir)
+    monitor=Monitor(symbols,state_dir/'monitor.json')
     if args.once:
         state,_=monitor.run_once();print(json.dumps({'status':state['status'],'pairs':len(state['pairs']),'errors':state['errors']},ensure_ascii=False))
         return 0 if state['status']=='ok' else 2
-    server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(monitor))
+    try:
+        server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(monitor))
+    except OSError:
+        LOG.exception('Cannot bind local monitor port')
+        return 1
     server.daemon_threads=True
     thread=threading.Thread(target=monitor.run,daemon=True);thread.start()
     url='http://127.0.0.1:'+str(args.port)+'/'
-    print('ALLRISE: '+url+' | Ctrl+C to stop',flush=True)
+    LOG.info('Local observer started on loopback port %d',args.port)
+    if sys.stdout is not None:print('ALLRISE: '+url+' | Ctrl+C to stop',flush=True)
     if not args.no_browser:webbrowser.open(url)
-    try:server.serve_forever()
-    except KeyboardInterrupt:pass
-    finally:monitor.stop.set();server.server_close()
-    return 0
+    # A dead worker must produce a non-zero process exit so Task Scheduler can
+    # restart the task. A deliberate HTTP 403/451 stop is NOT a crash.
+    server.timeout=1
+    try:
+        while not monitor.failed.is_set():
+            server.handle_request()
+            if not thread.is_alive() and monitor.state['status']!='restricted':
+                monitor.failed.set()
+        LOG.error('Monitor worker stopped unexpectedly; exiting for supervisor')
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    except Exception:
+        LOG.exception('Local server failure')
+        return 1
+    finally:
+        monitor.stop.set();server.server_close()
+        LOG.info('Local observer stopped')
 if __name__=='__main__':raise SystemExit(main())
