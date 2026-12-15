@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": 1797295796457,
+  "marketAt": null,
+  "marketFresh": false,
+  "marketSource": null,
+  "pairs": [],
+  "marketErrors": [
+    {
+      "symbol": "BTCUSDT",
+      "error": "HTTP 451"
+    },
+    {
+      "symbol": "ETHUSDT",
+      "error": "HTTP 451"
+    },
+    {
+      "symbol": "SOLUSDT",
+      "error": "HTTP 451"
+    },
+    {
+      "symbol": "BNBUSDT",
+      "error": "HTTP 451"
+    },
+    {
+      "symbol": "XRPUSDT",
+      "error": "HTTP 451"
+    },
+    {
+      "symbol": "DOGEUSDT",
+      "error": "HTTP 451"
+    }
+  ],
+  "spotContext": {
+    "ok": true,
+    "symbol": "BTC/USD",
+    "price": 45700.0,
+    "changePct": 0.8830022075055233,
+    "closedAt": 1797292799999,
+    "source": "Kraken Spot",
+    "currency": "USD"
+  },
+  "newsAt": 1797295796457,
+  "newsFresh": true,
+  "news": [
+    {
+      "title": "Federal Reserve issues FOMC statement",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm",
+      "publishedAt": 1796842800000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the December 8-9 FOMC meeting",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209b.htm",
+      "publishedAt": 1796842800000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "SEC Proposes Amendments to Broker-Dealer Financial Responsibility Requirements for Crypto Assets",
+      "url": "https://www.sec.gov/newsroom/press-releases/2026-126-sec-proposes-amendments-broker-dealer-financial-responsibility-requirements-crypto-assets",
+      "publishedAt": 1796738793000,
+      "source": "SEC",
+      "topic": "Регулирование"
+    },
+    {
+      "title": "Minutes of the Board's discount rate meetings on October 19 and October 28, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261124a.htm",
+      "publishedAt": 1795546800000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "SEC: Eight Entities Used Fake Crypto Asset Trading Platforms to Steal More Than $37 Million From U.S. Investors",
+      "url": "https://www.sec.gov/newsroom/press-releases/2026-115-sec-eight-entities-used-fake-crypto-asset-trading-platforms-steal-more-37-million-us-investors",
+      "publishedAt": 1795099142000,
+      "source": "SEC",
+      "topic": "Регулирование"
+    },
+    {
+      "title": "Minutes of the Federal Open Market Committee, October 27-28, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm",
+      "publishedAt": 1795028400000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve announces revised tentative schedule of Federal Open Market Committee meetings in 2027",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+      "publishedAt": 1794505500000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve issues FOMC statement",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm",
+      "publishedAt": 1793210400000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Minutes of the Board's discount rate meetings on August 17, September 9, and September 16, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261013a.htm",
+      "publishedAt": 1791914400000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Minutes of the Federal Open Market Committee, September 15-16, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261007a.htm",
+      "publishedAt": 1791396000000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve issues FOMC statement",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm",
+      "publishedAt": 1789581600000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the September 15-16 FOMC meeting",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916b.htm",
+      "publishedAt": 1789581600000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Minutes of the Board's discount rate meetings on July 20 and July 29, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260825a.htm",
+      "publishedAt": 1787680800000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Minutes of the Federal Open Market Committee, July 28–29, 2026",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260819a.htm",
+      "publishedAt": 1787162400000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    },
+    {
+      "title": "Federal Reserve issues FOMC statement",
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260729a.htm",
+      "publishedAt": 1785348000000,
+      "source": "ФРС США",
+      "topic": "Денежная политика"
+    }
+  ],
+  "newsSources": [
+    {
+      "name": "ФРС США",
+      "ok": true,
+      "error": null
+    },
+    {
+      "name": "SEC",
+      "ok": true,
+      "error": null
+    }
+  ],
+  "events": []
+}
