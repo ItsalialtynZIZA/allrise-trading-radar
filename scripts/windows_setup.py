@@ -89,7 +89,7 @@ def parse_xml(raw):
         return ET.fromstring(raw.decode("utf-16-le").strip())
     return ET.fromstring(raw.decode("utf-8-sig", errors="replace").strip())
 
-def is_ours(raw, sid, root):
+def task_validation_errors(raw, sid, root):
     try:
         xml = parse_xml(raw)
         ns = {"t": NS}
@@ -98,16 +98,28 @@ def is_ours(raw, sid, root):
         actions = xml.find("t:Actions", ns)
         python_executable=Path(sys.executable).resolve()
         allowed_executables={os.path.normcase(str(python_executable)),os.path.normcase(str(python_executable.with_name('pythonw.exe')))}
-        return (len(execs) == 1 and actions is not None and len(actions) == 1
-                and text("t:RegistrationInfo/t:Description") == DESCRIPTION
-                and text("t:Principals/t:Principal/t:UserId") == sid
-                and text("t:Principals/t:Principal/t:LogonType") == "InteractiveToken"
-                and text("t:Principals/t:Principal/t:RunLevel") == "LeastPrivilege"
-                and os.path.normcase(text("t:Actions/t:Exec/t:Command")) in allowed_executables
-                and os.path.normcase(text("t:Actions/t:Exec/t:WorkingDirectory")) == os.path.normcase(str(root))
-                and text("t:Actions/t:Exec/t:Arguments") == task_arguments(root))
-    except (ET.ParseError, UnicodeError, ValueError):
-        return False
+        user=text("t:Principals/t:Principal/t:UserId")
+        # Task Scheduler can return a canonical account name instead of its SID.
+        same_user=user.casefold()==sid.casefold()
+        if not same_user and os.name=='nt' and current_sid()==sid:
+            account=run_tool("whoami.exe", []).stdout.decode("oem",errors="replace").strip()
+            same_user=bool(account) and user.casefold()==account.casefold()
+        checks={
+            "single_action": len(execs)==1 and actions is not None and len(actions)==1,
+            "description": text("t:RegistrationInfo/t:Description")==DESCRIPTION,
+            "principal": same_user,
+            "logon_type": text("t:Principals/t:Principal/t:LogonType")=="InteractiveToken",
+            "run_level": text("t:Principals/t:Principal/t:RunLevel") in ("LeastPrivilege",""),
+            "command": os.path.normcase(text("t:Actions/t:Exec/t:Command")) in allowed_executables,
+            "working_directory": os.path.normcase(os.path.normpath(text("t:Actions/t:Exec/t:WorkingDirectory")))==os.path.normcase(os.path.normpath(str(root))),
+            "arguments": text("t:Actions/t:Exec/t:Arguments")==task_arguments(root),
+        }
+        return [k for k,v in checks.items() if not v]
+    except (ET.ParseError,UnicodeError,ValueError,OSError,RuntimeError):
+        return ["invalid_xml_or_identity"]
+
+def is_ours(raw, sid, root):
+    return not task_validation_errors(raw,sid,root)
 
 def system_binary(name):
     return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / name)
@@ -135,8 +147,9 @@ def assert_existing(name, sid, root):
     result = query(name)
     if result.returncode:
         raise RuntimeError("ALLRISE task not found or inaccessible. Run INSTALL-WINDOWS.cmd first.")
-    if not is_ours(result.stdout, sid, root):
-        raise RuntimeError("Task has unexpected settings; refusing to modify it.")
+    errors=task_validation_errors(result.stdout,sid,root)
+    if errors:
+        raise RuntimeError("Task has unexpected settings; refusing to modify it ("+", ".join(errors)+").")
     return result
 
 def writable_root():
