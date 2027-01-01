@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": 1798791768500,
+  "checkedAt": 1798824425808,
   "marketAt": null,
   "marketFresh": false,
   "marketSource": null,
@@ -34,13 +34,13 @@
   "spotContext": {
     "ok": true,
     "symbol": "BTC/USD",
-    "price": 49352.3,
-    "changePct": 0.04926208238729135,
-    "closedAt": 1798790399999,
+    "price": 49097.8,
+    "changePct": 0.124396371704516,
+    "closedAt": 1798822799999,
     "source": "Kraken Spot",
     "currency": "USD"
   },
-  "newsAt": 1798791768500,
+  "newsAt": 1798824425808,
   "newsFresh": true,
   "news": [
     {
